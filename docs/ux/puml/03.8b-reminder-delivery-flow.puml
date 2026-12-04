@@ -1,0 +1,133 @@
+@startuml
+title TaskFlow — 03.8b Reminder Lifecycle & Delivery
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam maxMessageSize 240
+scale max 3800 height
+
+|TaskFlow|
+start
+:Lifecycle, session, or delivery trigger occurs;
+
+if (Trigger type?) then (Logout or Session expired [03.2c])
+  :Immediately cancel all local pending reminder timers\nand clear cached private reminder data\n(never deliver private task reminders while unauthenticated);
+  stop
+
+elseif (Trigger type?) then (Task or series lifecycle change\n[Create, Edit, Complete/Reopen, Delete,\nStop repeating, Move to Inbox, or Sync refresh])
+  :Reconcile reminder schedule from live synchronized workspace\n(Category changes in 03.6 have no effect on reminders):\n- Deleted, Completed, or Unscheduled tasks -> cancel pending reminders\n- Recurring series -> resolve upcoming occurrences via 03.7b effective-schedule policy\n- Reopened task -> restore only if trigger is in future & not already delivered\n- Non-schedule edits (Title, Description, Priority, Effort) or toggling Off/On\n  for the same trigger -> preserve prior delivered identity\n- Reschedule or timing change to a new future trigger -> establish new\n  delivery identity (stable task/occurrence ID + effective trigger / timing policy)\n- Newly created or edited past trigger -> do not schedule retroactively;
+  :Observe eligible future triggers locally while TaskFlow\nremains continuously open (no closed-app delivery in V1);
+  stop
+
+elseif (Trigger type?) then (App opened or resumed\nafter inactivity)
+  if (Session continuity?) then (Newly opened or reopened\nafter app was closed)
+    :Run synchronization check (see 03.5 / 03.7b);
+    if (Session expired?) then (Yes)
+      :Handle expired session (see 03.2c);
+      stop
+    else (Active)
+      :Skip ALL reminders whose trigger passed while app was closed\n(even if reopened within 60s — no retroactive delivery);
+      :Schedule local observation for upcoming future reminders only;
+      stop
+    endif
+  else (Continuously open session resuming\n[e.g., throttled tab or brief wake])
+    :Run synchronization check (see 03.5 / 03.7b);
+    if (Session expired?) then (Yes)
+      :Handle expired session (see 03.2c);
+      stop
+    else (Active)
+      :Skip any reminder delayed > 60s past its trigger;
+      :Evaluate any reminder that was eligible before its trigger,\ncontinuously observed, and still within the 60s grace window\nthrough the delivery pipeline (including returning to a focused tab);
+      :Reconcile upcoming future reminders for open session;
+      stop
+    endif
+  endif
+
+else (Reminder trigger reached in\ncontinuously open session)
+  :Step 1 — Validate confirmed synchronized eligibility\n(V1 requires confirmed fresh sync — do not deliver from stale/offline data):\n1. Authenticated session is active & synchronized state is confirmed fresh\n2. Task or recurring occurrence still exists & is scheduled\n3. Stored status is Pending (not Completed)\n4. Reminder is enabled & valid\n5. Reminder was eligible BEFORE its trigger and observed by a\n   continuously open session (not created, edited, or reopened after trigger)\n6. Current time is within 60-second delivery eligibility grace window\n7. Delivery identity not already recorded as delivered;
+
+  if (Session expired during check?) then (Yes)
+    :Handle expired session (see 03.2c);
+    stop
+  elseif (Confirmed synchronized eligibility passed?) then (No — stale/unavailable data,\ncompleted, deleted, missed > 60s,\nor already delivered)
+    :Skip delivery without acquiring a claim\nand without retroactive delivery;
+    stop
+  else (Yes — confirmed eligible)
+    :Step 2 — Determine delivery channel availability BEFORE claiming;
+
+    if (Available delivery channel\non this instance?) then (TaskFlow tab open & focused)
+      :Select In-app reminder alert channel\n(works regardless of browser desktop permission);
+    elseif (Inactive/background tab AND\ndesktop notification permission Granted?) then (Yes)
+      :Select Browser desktop notification channel;
+    else (No available delivery channel\n[inactive tab without desktop permission])
+      :Do NOT acquire local or shared delivery claim\n(allows another capable tab or device to deliver);
+      stop
+    endif
+
+    :Step 3 — Local cross-tab & shared cross-device coordination\nusing delivery identity (stable ID + effective trigger / timing policy);
+
+    if (Already claimed or delivered\nby another tab in this browser?) then (Yes)
+      :Suppress duplicate alert in this tab;
+      stop
+    else (No — this tab leads locally)
+      :Request shared cross-device delivery claim;
+
+      if (Shared claim outcome?) then (Already held or delivered\nby another device)
+        :Release local tab lock and suppress duplicate alert;
+        stop
+      elseif (Shared claim outcome?) then (Claim unavailable or failed\n[offline or server error])
+        :Release local tab lock and skip delivery\n(do not treat claim failure as acquired —\navoids duplicate or stale alerts in V1);
+        stop
+      else (Shared claim acquired)
+        :Step 4 — Revalidate live eligibility & channel immediately before delivery\n(confirm session still active, task still Pending/scheduled,\nchannel still available, and still within 60s grace window);
+
+        if (Still eligible & channel available?) then (No)
+          :Release or cancel local & shared claims without presenting alert;
+          stop
+        else (Yes)
+          :Step 5 — Attempt presentation via selected channel\n(In-app alert or Browser desktop notification\n— no snooze or notification center in V1);
+
+          if (Presentation outcome?) then (Succeeded / accepted)
+            :Record delivery identity as delivered\n(prevents re-firing on non-schedule edits, Complete -> Reopen,\nor Off/On toggle; reconcile conservatively if record write fails);
+
+            |User|
+            if (User interaction with alert?) then (Click / Open reminder)
+              |TaskFlow|
+              :Focus TaskFlow window / active tab;
+
+              if (Authenticated session active &\nmatches notification's account?) then (No — expired or account mismatch)
+                :Handle expired session (03.2c) or ignore mismatched account;
+                stop
+              else (Yes)
+                :Load latest synchronized task or occurrence state;
+                if (Task or occurrence still exists?) then (Yes)
+                  :Open Shared Task Modal (03.4a) with latest synchronized properties;
+                elseif (Load failed / unavailable?) then (Yes)
+                  :Show unavailable error with Retry (distinguish from deleted);
+                else (No — confirmed deleted elsewhere)
+                  :Inform user the task no longer exists,\nrefresh workspace, and return to active workspace view;
+                endif
+              endif
+            else (Dismiss or ignore alert)
+              |TaskFlow|
+              :Close alert without modifying task or reminder state;
+            endif
+            stop
+
+          elseif (Presentation outcome?) then (Presentation failed)
+            |TaskFlow|
+            :Release or expire unsuccessful local & shared claims\n(do not mark delivered — allows another eligible\ninstance to deliver within grace window if applicable);
+            stop
+
+          else (Presentation outcome uncertain)
+            |TaskFlow|
+            :Do NOT blindly retry presentation (prevents duplicate alerts)\nand keep conservative claim state reconciled;
+            stop
+          endif
+        endif
+      endif
+    endif
+  endif
+endif
+
+@enduml

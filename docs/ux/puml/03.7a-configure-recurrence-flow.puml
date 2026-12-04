@@ -1,0 +1,79 @@
+@startuml
+title TaskFlow — 03.7a Create & Configure Recurrence (Task Modal Subflow)
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|User|
+start
+:Open Recurrence settings inside Shared Task Modal\n(from 03.3 Create or 03.4a Edit — modifies unsaved task draft only);
+
+|TaskFlow|
+if (Task draft scheduling mode?) then (Unscheduled)
+  :Keep recurrence controls disabled\nwith hint that an All-Day or Timed schedule is required;
+  :Return to Shared Task Modal (03.3 or 03.4a);
+  stop
+else (All-Day or Timed)
+  :Open Recurrence configuration controls\n(All-Day and Timed both support date-based V1 frequencies,\nexisting recurrence rule preserved across All-Day <-> Timed switches);
+endif
+
+repeat
+  |User|
+  if (Enable or disable repetition?) then (Turn Recurrence Off)
+    |TaskFlow|
+    :Clear recurrence rule on unsaved task draft;
+    if (Original saved task is part of\na recurring series? [Edit mode]) then (Yes)
+      :Flag draft for "Stop repeating" confirmation\nupon saving (handled in 03.7d — nothing persisted yet);
+    else (No)
+    endif
+    :Return to Shared Task Modal (03.3 or 03.4a);
+    stop
+
+  else (Configure / Edit Recurrence)
+    |User|
+    :Select Frequency (Daily, Weekly, Monthly, Yearly)\nand positive integer Interval (1-99);
+
+    if (Frequency is Weekly?) then (Yes)
+      :Select one or more Weekdays (Mon-Sun)\n(defaults to task's scheduled weekday,\nweek boundaries run Monday-Sunday);
+    else (No — Daily, Monthly, or Yearly)
+    endif
+
+    |TaskFlow|
+    :Resolve actual first occurrence and pattern rules\n(Weekly: if start weekday unselected, re-anchor to earliest\nmatching date on/after start date & anchor multi-week steps\nto its Mon-Sun week; Monthly/Yearly: clamp invalid dates\ne.g. 31st -> 28/29/30, Feb 29 -> Feb 28 while preserving anchor;\nTimed: inherit origin time zone, local wall-clock start & elapsed duration);
+
+    |User|
+    :Choose Ending condition\n(Never, On a specific date [inclusive],\nor After N occurrences [1-999, initial occurrence counts as #1]);
+
+    |TaskFlow|
+    :Validate draft recurrence configuration\n(Interval 1-99, Weekly >= 1 weekday selected,\nOn specific date >= actual first matching occurrence,\nAfter N occurrences 1-999);
+
+    if (Configuration valid?) then (Yes)
+      :Display live Recurrence preview showing the first few\nactual occurrence dates (highlighting re-anchored or\nclamped dates and end condition; overlaps & past starts permitted);
+    else (No — invalid configuration)
+      :Display inline validation errors\n(e.g., end date precedes actual first occurrence)\nand disable Apply until fixed;
+    endif
+
+    |User|
+    if (Recurrence control action?) then (Apply to task draft)
+      |TaskFlow|
+      if (Configuration valid?) then (Yes)
+        :Update recurrence rule on unsaved task draft only\n(clear any pending Stop repeating flag if re-enabled;\nno server request yet — persisted on Task Modal Save);
+        :Return to Shared Task Modal (03.3 or 03.4a);
+        stop
+      else (No)
+        :Keep focus on invalid recurrence fields;
+      endif
+    elseif (Recurrence control action?) then (Cancel recurrence edits)
+      |TaskFlow|
+      :Discard temporary recurrence control edits\n(leave task draft's previous recurrence rule untouched);
+      :Return to Shared Task Modal (03.3 or 03.4a);
+      stop
+    else (Continue adjusting recurrence)
+    endif
+  endif
+
+  |User|
+repeat while (Still configuring recurrence?) is (Yes) not (Done)
+stop
+
+@enduml

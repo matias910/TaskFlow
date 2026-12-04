@@ -1,0 +1,115 @@
+@startuml
+title TaskFlow — 03.4b Complete & Reopen Task
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|User|
+start
+:Trigger Complete or Reopen without confirmation\n(quick checkbox on Timeline, Tasks, Inbox Drawer,\nor Overdue Drawer; or status action in Shared Task Modal);
+
+|TaskFlow|
+if (Status update already in flight\nfor this task?) then (Yes)
+  :Ignore duplicate rapid toggle until request completes;
+  stop
+else (No)
+endif
+
+:Record original intended target status\n(Completed or Pending);
+
+if (Triggered inside Edit Modal?) then (Yes)
+  :Submit status update independently of form edits\n(do not discard or submit unsaved property changes;\nstale property saves never overwrite this status);
+else (No — quick completion outside modal)
+endif
+
+if (Task is an occurrence of\na recurring series?) then (Yes)
+  :Scope status change to this single occurrence only\n(do not prompt recurrence scope; see 03.7);
+else (No)
+endif
+
+repeat
+  |TaskFlow|
+  :Show per-task saving state and disable repeated toggles;
+  :Send status update request for original intended status\n(always submit target Completed or Pending — never blindly toggle);
+  :Clear per-task saving state;
+
+  if (Session expired?) then (Yes)
+    :Handle expired session (see 03.2c);
+    stop
+  elseif (Task no longer exists\non server?) then (Yes)
+    :Remove stale task from view (close Edit Modal if open);
+    :Inform user that the task was deleted elsewhere\nand refresh synchronized workspace data;
+    :Cancel stale reminders (see 03.8) and recalculate\nOverdue count from current synchronized task state;
+    stop
+  elseif (Connection failure, server rejection,\nor unknown outcome?) then (Yes)
+    :Revert visual status to last confirmed state\n(preserve any unsaved property edits if inside Edit Modal;\nno implied offline queue; do not auto-replay);
+    :Show non-blocking error with Retry (intended status)\nand Refresh options;
+
+    |User|
+    if (Error recovery choice?) then (Refresh to check)
+      |TaskFlow|
+      :Reload synchronized workspace data;
+      |User|
+      if (Confirmed intended status\nwas already applied?) then (Yes)
+        |TaskFlow|
+        :Mark intended status outcome as confirmed;
+      else (No / Unable to confirm)
+        |TaskFlow|
+        :Keep last confirmed status\n(preserve unsaved property edits if inside Edit Modal);
+        |User|
+        if (Retry intended status?) then (No — Dismiss)
+          stop
+        else (Yes — Retry)
+        endif
+      endif
+    elseif (Error recovery choice?) then (Retry intended status)
+    else (Dismiss)
+      stop
+    endif
+  else (Accepted — status updated)
+    |TaskFlow|
+    :Mark intended status outcome as confirmed;
+  endif
+
+  |TaskFlow|
+repeat while (Intended status confirmed?) is (No — retry) not (Yes)
+
+:Update synchronized task status across all views;
+
+if (Triggered inside Edit Modal?) then (Yes)
+  :Update modal's saved status independently\n(preserve unsaved property edits; canceling modal later\ndiscards property edits only and keeps updated status);
+else (No)
+endif
+
+if (Confirmed stored status?) then (Completed)
+  :Preserve existing scheduling properties\n(do not clear date or times);
+  :Clear derived Overdue state for this task or occurrence\nand recalculate Overdue count from current synchronized task state;
+  :Cancel any pending reminder for this\ntask or occurrence (see 03.8);
+
+  if (User is currently in Overdue Drawer?) then (Yes)
+    :Remove completed task from Overdue Drawer\nand show brief completion confirmation;
+  elseif (Active view filter excludes Completed tasks?) then (Yes)
+    :Hide completed task under active filter\nand show brief completion confirmation;
+  else (Timeline, Tasks, or Inbox without hiding filter)
+    :Keep task visible in place with completed styling;
+  endif
+
+else (Reopened — Pending)
+  :Re-evaluate derived Overdue state for this task or occurrence\nand recalculate Overdue count from current synchronized task state;
+  :Update Overdue indicator and Overdue Drawer;
+
+  if (Task is scheduled with reminder enabled\nand trigger time is still in the future?) then (Yes)
+    :Reactivate eligible future reminder\n(never re-fire already delivered reminders — see 03.8);
+  else (No — unscheduled, reminder off, or trigger time passed)
+    :Do not schedule or retroactively deliver\na past reminder (see 03.8);
+  endif
+
+  if (Active view filter excludes Pending tasks?) then (Yes)
+    :Hide reopened task under active filter\nand show brief reopened confirmation;
+  else (Visible in current view)
+    :Keep task visible in place with pending styling\n(and overdue indicator if now past due);
+  endif
+endif
+
+stop
+@enduml

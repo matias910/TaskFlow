@@ -1,0 +1,94 @@
+@startuml
+title TaskFlow — 03.9b Permanent Account Deletion
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam maxMessageSize 240
+scale max 3800 height
+
+|User|
+start
+:Select "Delete account" from Danger Zone\nin Account & Settings (03.9a);
+
+|TaskFlow|
+:Open Permanent Account Deletion confirmation dialog\ndisclosing permanent, irreversible consequences (no recovery in V1):\n- Account credentials and profile data\n- Standalone tasks and completed task history\n- Recurring series and occurrence overrides\n- Custom categories\n- Reminder configurations and delivery records\n- Active sessions and recovery authorizations\n(removed consistently on server, subject to documented backup policy);
+:Display required verification controls:\n1. Explicit destructive confirmation checkbox\n2. Current password identity verification\n(plus "Forgot current password?" escape hatch & Cancel);
+
+repeat
+  |User|
+  if (Confirmation dialog action?) then (Cancel / Close)
+    |TaskFlow|
+    :Clear sensitive password input\n(leave account and all data untouched);
+    :Close confirmation and return to Account & Settings (03.9a);
+    stop
+
+  elseif (Confirmation dialog action?) then (Forgot current password?)
+    |TaskFlow|
+    :Inform user that Password Recovery (03.2b) requires\nending the current session and moving to /auth;
+    |User|
+    if (Log out and open\nPassword Recovery?) then (Yes)
+      |TaskFlow|
+      :Clear sensitive password input;
+      :Cancel local reminder timers (03.8b) &\nexecute Logout (03.2c) preserving local theme;
+      :Open Password Recovery flow (see 03.2b);
+      stop
+    else (No — Return to confirmation)
+      |TaskFlow|
+      :Keep Permanent Account Deletion dialog open;
+    endif
+
+  else (Confirm & submit account deletion)
+    |User|
+    :Check explicit permanent-deletion acknowledgment;
+    :Enter current password and click "Delete account";
+
+    |TaskFlow|
+    :Validate inputs before submission\n(explicit confirmation checkbox checked AND\ncurrent password field non-empty);
+
+    if (Form validation passed?) then (No)
+      :Display inline validation error beneath\nmissing confirmation or password field;
+    else (Yes)
+      :Show deleting state and disable duplicate submission;
+      :Send atomic permanent account deletion request\nwith current-password identity verification;
+      :Clear deleting state;
+
+      if (Confirmed pre-deletion\nsession expiration?) then (Yes)
+        :Clear sensitive password input &\ncancel local reminder timers (03.8b);
+        :Do NOT queue or auto-replay account deletion\nafter re-authentication;
+        :Handle expired session (see 03.2c);
+        stop
+
+      elseif (Rate limit exceeded?) then (Yes)
+        :Preserve account untouched;
+        :Keep confirmation open and show\ntemporary rate-limit error;
+
+      elseif (Incorrect current password?) then (Yes)
+        :Preserve account untouched;
+        :Clear password field, keep confirmation open,\nand display incorrect-password feedback;
+
+      elseif (Explicitly rejected by server?) then (Yes)
+        :Preserve account untouched;
+        :Keep confirmation open and display\nserver rejection error feedback;
+
+      elseif (Connection lost or\nunknown deletion outcome?) then (Yes)
+        :Do NOT show a definitive "Account deleted" message,\ndo NOT auto-replay deletion, and do NOT rely on\nreloading the workspace to verify deletion;
+        :Clear sensitive password input, cancel local reminder timers (03.8b),\nhalt queued reminder operations, prevent stale in-flight requests\nfrom repopulating cache, and close app-controlled notifications where possible;
+        :Clear local authentication state, cached private workspace\ndata & remembered route (preserve local theme preference);
+        :Redirect to /auth (Login) with uncertainty notice\nexplaining deletion could not be confirmed and prompting\nlogin to check status (failed login alone is not proof of deletion);
+        stop
+
+      else (Accepted — deletion explicitly confirmed)
+        :Server completed consistent removal of all user-owned\ndata, active sessions, and recovery authorizations;
+        :Clear sensitive password input, cancel local reminder timers (03.8b),\nhalt queued reminder operations, prevent stale in-flight requests\nfrom repopulating cache, and close app-controlled notifications where possible;
+        :Clear local authentication state, cached private workspace\ndata & remembered route (preserve local theme preference);
+        :Redirect to /auth (Login) with definitive\n"Account permanently deleted" confirmation;
+        stop
+      endif
+    endif
+  endif
+
+  |TaskFlow|
+repeat while (Keep deletion confirmation open?) is (Yes) not (Exited)
+stop
+
+@enduml

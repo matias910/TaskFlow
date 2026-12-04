@@ -1,0 +1,192 @@
+@startuml
+title TaskFlow — 03.6 Manage Categories
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|User|
+start
+:Trigger category action in Tasks view\n("+ New category", or Edit / Delete on a custom category\n— Uncategorized is a permanent system group with no Edit/Delete);
+
+if (Selected action?) then (Create or Edit category)
+  |TaskFlow|
+  if (Action mode?) then (Edit existing category)
+    if (Category still exists in workspace?) then (No — deleted elsewhere)
+      :Inform user category no longer exists;
+      :Refresh synchronized workspace data\n(prune confirmed deleted category from active filters);
+      stop
+    else (Yes)
+      :Open Shared Category Modal in Edit mode\nprefilled with saved category name;
+    endif
+  else (Create new category)
+    :Open Shared Category Modal in Create mode\n(V1 properties: Name only — colors/icons deferred to V2,\nno description, nesting, or manual ordering);
+  endif
+
+  repeat
+    |User|
+    :Enter or modify Category Name\nor choose Cancel / Save;
+
+    if (User action?) then (Cancel / Close)
+      |TaskFlow|
+      if (Form has unsaved changes?) then (No)
+        :Close Category Modal and restore Tasks view context;
+        stop
+      else (Yes)
+        :Show "Discard unsaved changes?" confirmation\n(reuse 03.3 / 03.4a discard policy);
+        |User|
+        if (Confirm discard?) then (Yes — Discard)
+          |TaskFlow|
+          :Discard edits, close Category Modal,\nand restore Tasks view context;
+          stop
+        else (No — Keep editing)
+          |TaskFlow|
+          :Dismiss confirmation and keep Category Modal open;
+        endif
+      endif
+
+    else (Submit / Save)
+      |TaskFlow|
+      :Trim leading and trailing whitespace from name;
+
+      if (Edit mode and trimmed name is\nidentical to saved name?) then (Yes — unchanged)
+        :Skip redundant update request;
+        :Close Category Modal and restore Tasks view context;
+        stop
+      else (No — new or modified)
+        :Validate name before submission\n(1-50 chars after trimming, not whitespace-only,\nnot reserved name "Uncategorized" [case-insensitive],\nno case-insensitive duplicate of another category\n— case-only rename of the same category is allowed);
+
+        if (Validation passed?) then (No)
+          :Display inline validation error\n(keep user input intact);
+        else (Yes)
+          :Show saving state and disable duplicate submission;
+          :Send create or rename category request;
+          :Clear saving state;
+
+          if (Session expired?) then (Yes)
+            :Handle expired session (see 03.2c);
+            stop
+          elseif (Category no longer exists\non server? [Edit mode]) then (Yes)
+            :Inform user category was deleted elsewhere;
+            :Close Category Modal, refresh synchronized workspace,\nprune deleted category filter, and restore Tasks view;
+            stop
+          elseif (Rejected by server?\n[e.g., duplicate name conflict or invalid name]) then (Yes)
+            :Keep Category Modal open with input preserved\nand display server error feedback;
+          elseif (Connection failure or\nunknown outcome?) then (Yes)
+            :Keep Category Modal open with input preserved\nand warn outcome is unknown (do not auto-replay);
+            |User|
+            if (Refresh workspace to verify?) then (Yes)
+              |TaskFlow|
+              :Reload synchronized workspace data;
+              |User|
+              if (Confirmed category save\nwas already applied?) then (Yes)
+                |TaskFlow|
+                :Mark category save outcome as resolved;
+              else (No / Unable to confirm)
+                |TaskFlow|
+                :Keep Category Modal open for manual retry or cancel;
+              endif
+            else (No)
+              |TaskFlow|
+              :Keep Category Modal open for manual retry or cancel;
+            endif
+          else (Accepted — saved)
+            :Mark category save outcome as resolved;
+          endif
+        endif
+      endif
+    endif
+
+    |TaskFlow|
+  repeat while (Category save resolved?) is (No — remain in modal) not (Yes)
+
+  :Synchronize categories and task labels across workspace\n(Tasks groups, Timeline badges, Drawers, Task Modal selector\n— renaming preserves all pending, completed, and recurring\ntask assignments without triggering recurrence scope);
+  :Order custom categories alphabetically A-Z\n(Uncategorized remains permanently last);
+  :Close Category Modal and restore Tasks view context\n(preserve active search, valid filters, and sort order);
+
+  if (Category is hidden by active\nTasks search or filters?) then (Yes)
+    :Show confirmation explaining category was saved\nbut is hidden by active search/filters, with "Clear search & filters" option;
+  else (No — visible)
+    :Display category in alphabetical position\nwith brief save confirmation;
+  endif
+  stop
+
+else (Delete custom category)
+  |TaskFlow|
+  if (Category still exists in workspace?) then (No — deleted elsewhere)
+    :Inform user category no longer exists;
+    :Refresh synchronized workspace data\n(prune confirmed deleted category from active filters);
+    stop
+  else (Yes)
+  endif
+
+  :Show permanent Delete Confirmation dialog\n(required even if empty — no trash/recovery in V1,\nstates last-confirmed task count moving to Uncategorized,\nconfirms no tasks will be deleted and action cannot be undone);
+
+  |User|
+  if (Confirm permanent deletion?) then (No — Cancel)
+    |TaskFlow|
+    :Dismiss confirmation and restore Tasks view context;
+    stop
+  else (Yes — Delete category)
+    repeat
+      |TaskFlow|
+      :Show deleting state and disable duplicate submission;
+      :Send atomic delete category request\n(deletes category and unassigns all associated tasks together);
+      :Clear deleting state;
+
+      if (Session expired?) then (Yes)
+        :Handle expired session (see 03.2c);
+        stop
+      elseif (Category already missing\non server?) then (Yes)
+        :Mark deletion outcome as resolved\n(refresh workspace to ensure assignments reconciled);
+      elseif (Rejected by server?) then (Yes)
+        :Display server error feedback;
+        |User|
+        if (Retry deletion?) then (No — Cancel)
+          |TaskFlow|
+          :Dismiss confirmation and restore Tasks view context;
+          stop
+        else (Yes — Retry)
+        endif
+      elseif (Connection failure or\nunknown outcome?) then (Yes)
+        :Show error explaining deletion outcome is unknown\n(do not auto-replay);
+        |User|
+        if (Refresh workspace to verify?) then (Yes)
+          |TaskFlow|
+          :Reload synchronized workspace data;
+          |User|
+          if (Confirmed category was\nalready deleted?) then (Yes)
+            |TaskFlow|
+            :Mark deletion outcome as resolved;
+          else (No / Unable to confirm)
+            |User|
+            if (Retry deletion?) then (No — Cancel)
+              |TaskFlow|
+              :Dismiss confirmation and restore Tasks view context;
+              stop
+            else (Yes — Retry)
+            endif
+          endif
+        else (No)
+          |User|
+          if (Retry deletion?) then (No — Cancel)
+            |TaskFlow|
+            :Dismiss confirmation and restore Tasks view context;
+            stop
+          else (Yes — Retry)
+          endif
+        endif
+      else (Accepted — permanently deleted)
+        :Mark deletion outcome as resolved;
+      endif
+
+      |TaskFlow|
+    repeat while (Deletion outcome resolved?) is (No — retry) not (Yes)
+
+    :Synchronize workspace atomically across all views\n(remove category and move all associated pending, completed,\nscheduled, unscheduled, and recurring tasks to Uncategorized;\nclears references from both recurring series definitions and\noccurrence-specific overrides without triggering recurrence scope);
+    :Prune deleted category from active Tasks filters\n(only after confirmed deletion) and re-evaluate results & empty states;
+    :Close confirmation, restore Tasks view context\n(preserve remaining search, filters, and sort order),\nand show brief deletion confirmation;
+    stop
+  endif
+endif
+
+@enduml

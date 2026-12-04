@@ -1,0 +1,147 @@
+@startuml
+title TaskFlow — 03.7c Edit Recurring Tasks
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|User|
+start
+:Submit valid, modified Edit Modal draft\nfor a task whose original saved record belongs to a recurring series\n(entered from 03.4a after individual task form validation passes);
+
+|TaskFlow|
+:Identify original saved series membership,\noccurrence stable identity, and original slot order;
+:Separate three property layers:\n1. Existing series defaults\n2. Existing occurrence-specific overrides\n3. Fields EXPLICITLY modified during this editing session\n   (computed relative to the original effective occurrence);
+
+if (Special operation detected?) then (Move to Inbox\n[scheduled -> unscheduled])
+  :Bypass standard 3-option scope dialog;
+  :Route to 03.7d — Single-occurrence Inbox detachment\n(carries co-edited non-schedule properties onto detached task);
+  stop
+elseif (Special operation detected?) then (Turn Recurrence Off\n[while remaining scheduled])
+  :Bypass standard 3-option scope dialog;
+  :Route to 03.7d — Stop repeating flow\n(applies co-edited properties to retained selected occurrence);
+  stop
+else (No — ordinary recurring edit)
+endif
+
+:Calculate eligible scopes by combining ALL restrictions\nfrom explicitly modified fields (intersection rule):\n- Recurrence rule changed -> disable "This occurrence"\n- Calendar date changed on non-first original slot -> disable "All occurrences"\n(Example: rule change + non-first date change -> only "This & following" enabled);
+
+repeat
+  |TaskFlow|
+  :Open Recurrence Scope Dialog\n(show enabled scopes, disable restricted scopes with reason,\nall scope boundaries use original slot order — not overridden date);
+
+  |User|
+  :Select an enabled scope or Cancel;
+
+  if (Scope selection?) then (Cancel)
+    |TaskFlow|
+    :Dismiss Scope Dialog and return to Edit Modal\nwith full unsaved draft preserved (see 03.4a);
+    stop
+  else (Scope selected)
+  endif
+
+  |TaskFlow|
+  :Resolve target changes using ONLY explicitly modified fields\n(never promote unrelated existing occurrence overrides into series defaults;\nreconcile any conflicting override on the selected occurrence to match\nthe explicit edit unless protected by historical completed rules);
+
+  if (Selected scope?) then (This occurrence)
+    :Prepare field-level override linked to stable identity\n(series rule & other slots untouched,\nrescheduling moves effective date without duplicating original slot);
+  elseif (Selected scope?) then (This and following occurrences)
+    :Prepare series split at original slot order:\n- Earlier original slots remain untouched\n- Propagate ONLY explicitly modified fields to new split series\n  (unrelated overrides on selected occurrence stay on that occurrence only)\n- Preserve original recurrence pattern (31st-day clamping, multi-week\n  anchor week, leap-day) unless schedule/rule intentionally changed\n- Inherit remaining count if "After N" end condition unchanged\n- Preserve Completed status of selected occurrence if already completed;
+  else (All occurrences)
+    :Prepare series-wide update:\n- Propagate ONLY explicitly modified fields to series defaults\n  (unrelated existing overrides stay on their occurrences)\n- Preserve surviving field-level overrides (uncustomized fields inherit updates)\n- Preserve historical Completed statuses AND historical completed\n  dates, times, and scheduling modes (e.g. Timed -> All-Day never\n  rewrites completed historical Timed tasks);
+  endif
+
+  :Validate resulting scope-specific recurrence configuration\n(verify resolved first anchor occurrence, inherited/updated\nend date >= actual first occurrence, valid remaining count,\nand consistent schedule bounds across the target scope);
+
+  if (Resulting series configuration valid?) then (No — invalid for chosen scope)
+    :Explain why the chosen scope produces an invalid recurrence\n(e.g., split anchor falls after inherited end date);
+    |User|
+    if (Recovery choice?) then (Choose a different scope)
+      |TaskFlow|
+      :Return to Recurrence Scope Dialog;
+    else (Return to Edit Modal to adjust)
+      |TaskFlow|
+      :Return to Edit Modal (and recurrence controls) with draft preserved;
+      stop
+    endif
+  else (Yes — valid configuration)
+    if (Structural edit invalidates any slots?\n[frequency, interval, weekdays, start date,\nor shortened end date / reduced count]) then (Yes)
+      :Show explicit structural-edit confirmation warning:\n- Invalidated future pending slots & their overrides will be removed/replaced\n- Invalidated Completed, Overdue pending, and Currently active pending\n  occurrences will be preserved as detached independent tasks (Recurrence = Off)\n  retaining their effective schedule, mode & overrides\n- Surviving overrides stay intact & previously excluded slots never regenerate\n- Completion states, overrides & exclusions never transfer to unrelated slots;
+
+      |User|
+      if (Confirm structural edit?) then (Back to scope selection)
+        |TaskFlow|
+        :Return to Recurrence Scope Dialog;
+      elseif (Confirm structural edit?) then (Cancel)
+        |TaskFlow|
+        :Return to Edit Modal with unsaved draft preserved;
+        stop
+      else (Confirm & Save)
+        |TaskFlow|
+        :Mark scope & structural impact confirmed;
+      endif
+    else (No — non-structural edit)
+      :Mark scope confirmed;
+    endif
+  endif
+
+  |TaskFlow|
+repeat while (Edit scope confirmed?) is (No — back to scope) not (Yes)
+
+repeat
+  |TaskFlow|
+  :Show saving state and disable duplicate submission;
+  :Send atomic recurring update request for full scope\n(apply only explicitly modified fields — never overwrite\ncompletion status with stale form value);
+  :Clear saving state;
+
+  if (Session expired?) then (Yes)
+    :Handle expired session (see 03.2c);
+    stop
+  elseif (Target series or occurrence\nno longer exists on server?) then (Yes)
+    :Inform user recurring task was deleted elsewhere;
+    :Close Edit Modal, refresh synchronized workspace,\nreconcile reminders & Overdue count, and return to underlying workspace;
+    stop
+  elseif (Rejected by server?) then (Yes)
+    :Keep Edit Modal open with unsaved draft preserved\nand show server error feedback (see 03.4a);
+    stop
+  elseif (Connection failure or\nunknown save outcome?) then (Yes)
+    :Keep Edit Modal open with draft preserved and warn outcome\nis unknown across requested scope (do not auto-replay);
+    |User|
+    if (Refresh workspace to verify\nentire requested scope?) then (Yes)
+      |TaskFlow|
+      :Reload synchronized workspace data;
+      |User|
+      if (Confirmed full requested scope\nwas already applied?) then (Yes)
+        |TaskFlow|
+        :Mark recurring edit outcome as resolved;
+      else (No / Unable to confirm)
+        |User|
+        if (Retry atomic update?) then (No — Return to Edit Modal)
+          |TaskFlow|
+          :Keep Edit Modal open with draft preserved;
+          stop
+        else (Yes — Retry)
+        endif
+      endif
+    else (No)
+      |User|
+      if (Retry atomic update?) then (No — Return to Edit Modal)
+        |TaskFlow|
+        :Keep Edit Modal open with draft preserved;
+        stop
+      else (Yes — Retry)
+      endif
+    endif
+  else (Accepted — updated atomically)
+    :Mark recurring edit outcome as resolved;
+  endif
+
+  |TaskFlow|
+repeat while (Recurring edit resolved?) is (No — retry) not (Yes)
+
+:Synchronize updated series, overrides & any newly\ndetached historical/active tasks across all views;
+:Reconcile reminders for all affected occurrences\nand detached tasks (see 03.8);
+:Recalculate derived Overdue state & global Overdue count;
+:Close Edit Modal, restore originating view or drawer,\nand show contextual save confirmation (see 03.4a);
+
+stop
+@enduml

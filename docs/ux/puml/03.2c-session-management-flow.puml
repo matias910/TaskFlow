@@ -1,0 +1,69 @@
+@startuml
+title TaskFlow — 03.2c Session Management (Logout & Expiration)
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|User|
+start
+:Using authenticated workspace\n(/timeline or /tasks);
+
+if (Session event?) then (Voluntary logout)
+  :Open Account & Settings;
+  :Select Logout;
+
+  |TaskFlow|
+  :Show logging out state\nand disable duplicate submission;
+  :Attempt server-side session invalidation;
+
+  if (Logout request succeeded?) then (Yes)
+    :Confirm remote session invalidated;
+  else (No — connection or server failure)
+    :Remote session invalidation unconfirmed\n(proceed with local protection);
+  endif
+
+  :Clear local authentication state\nand cached private workspace data;
+  :Clear remembered protected route;
+  :Redirect to /auth (Login);
+  stop
+
+else (Session expires)
+  |User|
+  :Perform protected action, edit form,\nor navigate workspace;
+
+  |TaskFlow|
+  :Detect expired or invalid session;
+  :Remember current protected route;
+  :Clear local authentication state\nand cached private workspace data;
+
+  if (Interrupted activity state?) then (Unsaved form, never submitted)
+    :Discard unsaved local draft\n(no offline draft recovery in V1);
+    :Redirect to /auth;
+    :Show session-expired notice warning\nthat unsaved changes were discarded;
+  elseif (Interrupted activity state?) then (Request rejected due to expired session)
+    :Abort pending action;
+    :Redirect to /auth;
+    :Show session-expired notice explaining\nthe action was not completed;
+  elseif (Interrupted activity state?) then (Interrupted request with unknown outcome)
+    :Do not queue automatic replay\n(prevents duplicate operations);
+    :Redirect to /auth;
+    :Show session-expired notice explaining\nchanges may not have been saved;
+  else (Navigation or idle read)
+    :Redirect to /auth;
+    :Show session-expired notice\nprompting user to log in again;
+  endif
+
+  |User|
+  if (Log back in?) then (Yes)
+    :Complete Login flow (see 03.2a);
+    |TaskFlow|
+    :Restore remembered protected route\nand clear remembered route;
+    :Reload fresh synchronized workspace data\nfrom server (do not replay interrupted requests);
+    stop
+  else (No)
+    :Remain on /auth;
+    stop
+  endif
+endif
+
+@enduml

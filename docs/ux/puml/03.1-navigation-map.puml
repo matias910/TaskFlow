@@ -1,0 +1,134 @@
+@startuml
+title TaskFlow — 03.1 Application Navigation Map
+
+top to bottom direction
+hide empty description
+
+skinparam shadowing false
+skinparam roundcorner 10
+
+[*] --> RouteGuard : Open app / Navigate to route
+
+state RouteGuard <<choice>>
+
+state "Public Area" as PublicArea {
+  state "Auth (/auth)" as Auth
+  Auth : Login (default) & Register
+
+  state "Password Recovery" as PwRecovery
+  PwRecovery : Request reset -> Verify code
+  PwRecovery : -> Set new password
+
+  Auth --> PwRecovery : Forgot password
+  PwRecovery --> Auth : Reset complete / Back
+}
+
+state "Authenticated Workspace" as Workspace {
+  state "Primary Views" as PrimaryViews {
+    state "Timeline (/timeline) [Default]" as Timeline
+    Timeline : Day (default) & Week views
+    Timeline : Date navigation (Prev / Today / Next)
+    Timeline : All-day & timed tasks (overlaps allowed)
+
+    state "Tasks (/tasks)" as Tasks
+    Tasks : Category groups & Uncategorized group
+    Tasks : Search, filter & sort controls
+
+    Timeline --> Tasks : Switch view
+    Tasks --> Timeline : Switch view
+  }
+
+  state "Workspace Drawers" as Drawers {
+    state "Inbox Drawer" as InboxDrawer
+    InboxDrawer : Unscheduled tasks
+
+    state "Overdue Drawer" as OverdueDrawer
+    OverdueDrawer : Pending tasks past due
+  }
+
+  state "Shared Modals & Dialogs" as Overlays {
+    state "Shared Task Modal" as TaskModal
+    TaskModal : Create or edit task
+    TaskModal : Configure task reminder
+    TaskModal : Complete, reopen, duplicate, move to Inbox
+
+    state "Category Modal" as CategoryModal
+    CategoryModal : Create or edit category
+
+    state "Recurrence Scope Dialog" as RecurrenceScope
+    RecurrenceScope : This occurrence
+    RecurrenceScope : This & following occurrences
+    RecurrenceScope : All occurrences
+
+    state "Delete Confirmation" as DeleteConfirm
+    DeleteConfirm : Confirm task deletion
+    DeleteConfirm : Confirm category deletion (tasks -> Uncategorized)
+  }
+
+  state "Account & Settings" as AccountSettings
+  AccountSettings : Light / Dark theme
+  AccountSettings : Change password
+  AccountSettings : Logout & Delete account
+
+  state "Delete Account Confirmation" as DeleteAccountConfirm
+  DeleteAccountConfirm : Explicit confirmation before permanent deletion
+
+  PrimaryViews --> InboxDrawer : Open Inbox
+  PrimaryViews --> OverdueDrawer : Open Overdue
+  InboxDrawer --> PrimaryViews : Close
+  OverdueDrawer --> PrimaryViews : Close
+
+  PrimaryViews --> AccountSettings : Open Account & Settings
+  AccountSettings --> PrimaryViews : Close
+
+  PrimaryViews --> TaskModal : Create / Select task
+  InboxDrawer --> TaskModal : Create / Select task
+  OverdueDrawer --> TaskModal : Select overdue task
+
+  Tasks --> CategoryModal : Create / Edit category
+  CategoryModal --> Tasks : Save / Cancel
+
+  TaskModal --> RecurrenceScope : Save edit or delete recurring task
+  RecurrenceScope --> TaskModal : Cancel
+  RecurrenceScope --> TaskModal : Edit scope selected (attempt save)
+  RecurrenceScope --> DeleteConfirm : Delete scope selected
+
+  TaskModal --> DeleteConfirm : Delete non-recurring task
+  Tasks --> DeleteConfirm : Delete category
+
+  AccountSettings --> DeleteAccountConfirm : Delete account
+  DeleteAccountConfirm --> AccountSettings : Cancel
+}
+
+note right of Workspace
+  **Persistent Workspace Chrome (Layout, not a navigation state)**
+  • Stays visible alongside the active primary view
+  • Provides the Timeline / Tasks switcher and Account & Settings access
+  • Exposes Inbox and Overdue triggers from both primary views
+
+  **Overlay Return & Context Restoration Rules**
+  • Completing a save, confirming deletion, or closing Task Modal
+    returns the user to the exact originating view or drawer
+    (e.g., Inbox Drawer -> Task Modal -> Save -> Inbox Drawer)
+  • Canceling a nested confirmation returns to its parent overlay
+    rather than closing everything (e.g., canceling task deletion or
+    recurrence scope returns to Task Modal; canceling category
+    deletion returns to Tasks)
+  • Selecting an edit recurrence scope only supplies the scope for
+    the pending save; Task Modal closes and returns to the
+    originating context only after the save succeeds (detailed in 03.7)
+
+  **Responsive Adaptation**
+  • Same navigation structure across desktop, tablet, and mobile
+  • Drawers and modals adapt into full-screen or bottom sheets on small screens
+end note
+
+RouteGuard --> Auth : Unauthenticated\n(/, /auth, /timeline, /tasks)
+RouteGuard --> Timeline : Authenticated\n(/, /auth, /timeline)
+RouteGuard --> Tasks : Authenticated\n(/tasks)
+
+Auth --> Timeline : Login / Register success
+Workspace --> Auth : Session expired
+AccountSettings --> Auth : Logout
+DeleteAccountConfirm --> Auth : Confirm account deletion
+@enduml

@@ -1,0 +1,74 @@
+@startuml
+title TaskFlow — 03.7b Occurrence Lifecycle
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|TaskFlow|
+start
+:Lifecycle trigger occurs\n(View/drawer opened or navigated, task/series edited, completed,\nreopened, deleted, or detached, time crosses a schedule boundary,\nsynced data arrives, or user returns after inactivity);
+
+if (Synchronized series data needs loading,\nretry, or inactivity sync check?) then (Yes)
+  :Show loading state and check/fetch synchronized series data;
+  :Clear loading state;
+
+  if (Session expired?) then (Yes)
+    :Handle expired session (see 03.2c);
+    stop
+  else (Active session)
+  endif
+else (No — synchronized data ready)
+endif
+
+if (Series & workspace data state?\n[Shared 03.5 loading-state policy]) then (Unavailable\n[load failed & no matching cache])
+  :Render Unavailable error state with Retry\n(never derive occurrence results or empty states\nfrom unavailable series data);
+  stop
+else (Loaded or Stale)
+  if (Data state is Stale?) then (Yes)
+    :Show non-blocking refresh warning banner with Retry\nalongside cached occurrence results\n(do not claim "All caught up" on stale empty data);
+  else (No — Freshly loaded)
+  endif
+endif
+
+:Apply core occurrence resolution policy across all retained series\n(indefinite, active finite, ended, and manually stopped —\nonly permanently deleted series are excluded):\n1. Maintain separate stable identity, original slot order & effective schedule\n2. Resolve original candidate slots for the relevant period/scope\n3. Include overridden occurrences whose EFFECTIVE schedules fall inside\n   the requested period regardless of original slot date\n4. Apply deleted/detached exclusions & field-level overrides\n5. Check final membership strictly by EFFECTIVE schedule\n   (excludes slots moved out of period, includes slots moved in)\n6. Deduplicate by stable identity (same policy for reminders in 03.8);
+
+if (Target display context?) then (Timeline View [03.5a])
+  :Resolve occurrences whose effective schedules overlap visible range\n(indefinite series expanded on demand, never infinitely materialized);
+  :Apply series defaults (including DST elapsed duration & category),\nfield-level overrides, independent completion & derived overdue state\n(Timed: display in local time zone, overdue via UTC deadline;\nAll-Day: floating calendar date, overdue via local calendar day end);
+  :Render effective occurrences on Day/Week grid\n(cross-midnight segments, side-by-side overlaps, completed styling);
+
+elseif (Target display context?) then (Overdue Drawer [03.5c] &\nGlobal Overdue Badge)
+  :Resolve all retained series (including ended & stopped series)\nfor pending occurrences whose EFFECTIVE deadlines have passed\n(never silently drop or auto-complete missed occurrences);
+  :Order earliest missed deadline first & update global Overdue badge\n(updates live even while Overdue Drawer is closed);
+
+elseif (Target display context?) then (Inbox Drawer [03.5c])
+  :Exclude all active recurring occurrences\n(only standalone tasks and detached Inbox tasks appear in Inbox);
+
+else (Tasks View [03.5b])
+  :Execute bounded Tasks display pipeline across all retained series:\n1. Collect eligible occurrences:\n   - All overdue pending occurrences (all retained series)\n   - All currently active pending occurrences (Timed: start<=now<=due, All-Day: today)\n   - One next upcoming pending occurrence (series with remaining future slots)\n   - Any explicitly overridden future pending occurrences (even on ended series)\n   - Completed occurrences from all retained series (subject to status filter)\n2. Deduplicate by stable identity & combine with standalone tasks\n3. Apply real-time search & filters against effective properties\n   (intentionally scoped to bounded representative collection)\n4. Group by Category (series & override categories synced via 03.6)\n5. Apply deterministic sorting within each category group\n6. Paginate completed recurring results while preserving sort order\n7. Render Tasks view with recurrence indicators;
+endif
+
+if (Next lifecycle event?) then (User interacts with an occurrence)
+  |User|
+  :Select action on recurring occurrence\n(Complete/Reopen, Duplicate, Edit, Delete, Stop repeating, or Move to Inbox);
+  |TaskFlow|
+  if (Action type?) then (Complete or Reopen)
+    :Execute 03.4b — Complete & Reopen Task\n(affects only this single occurrence — no scope prompt);
+    :Reconcile reminder for this occurrence only (see 03.8);
+  elseif (Action type?) then (Duplicate)
+    :Execute 03.4c — Duplicate Task\n(standalone draft with Status=Pending, Recurrence=Off);
+  elseif (Action type?) then (Edit)
+    :Execute 03.4a & 03.7c — Edit Recurring Task;
+  else (Delete, Stop repeating, or Move to Inbox)
+    :Execute 03.7d — Delete, Stop Recurrence & Detach;
+  endif
+
+else (Time crosses boundary or\nsynced workspace update arrives)
+  |TaskFlow|
+  :Receive updated clock boundary or synchronized state;
+endif
+
+:Run shared lifecycle reevaluation across all retained series:\n- Recalculate next upcoming pending occurrence whenever eligibility changes\n  (completion, reopening an earlier future slot, deletion, detachment,\n  time moving upcoming -> active/overdue, or series rule changes)\n- Reevaluate effective membership across Timeline, Tasks, Inbox & Overdue\n- Recalculate global Overdue badge from synchronized state;
+
+stop
+@enduml

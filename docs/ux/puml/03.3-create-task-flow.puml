@@ -1,0 +1,141 @@
+@startuml
+title TaskFlow — 03.3 Create a Task
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|User|
+start
+:Trigger task creation from an entry point\n(Timeline general +, Timeline time slot, Timeline all-day area,\nTasks general +, Tasks category group, or Inbox Drawer);
+
+|TaskFlow|
+:Open Shared Task Modal in Create mode;
+:Initialize contextual defaults for entry point\n(Timeline general + / all-day -> All-Day on selected date;\nTimeline time slot -> Timed with selected start & valid default end;\nTasks general + / Inbox -> Unscheduled, Uncategorized;\nTasks category group -> Unscheduled, selected category;\nStatus = Pending; Priority & Effort = Unset;\nRecurrence = Off [unavailable if Unscheduled];\nReminder = Timed: 30 min before start, All-Day: Off, Unscheduled: unavailable);
+
+repeat
+  |User|
+  :Enter Title (required) and optional properties\n(Description, Category, Priority, Effort,\nor manually adjust scheduled date/times without changing mode);
+
+  if (Select or change scheduling mode?) then (Yes)
+    :Choose Unscheduled, All-Day, or Timed;
+
+    |TaskFlow|
+    if (Target mode?) then (Unscheduled)
+      :Clear schedule fields;
+      :Clear and disable recurrence and reminders\n(show brief notice if previously configured);
+    elseif (Target mode?) then (All-Day)
+      :Retain start/selected date (or populate context date)\nand clear start & due times;
+      :Retain compatible recurrence or clear incompatible\ntimed recurrence rules with notice (see 03.7);
+      :Clear incompatible timed reminder with notice\nand set All-Day reminder to Off (optional, see 03.8);
+    else (Timed)
+      :Retain selected date (or populate context date)\nand populate a valid default start & due time range\n(due > start, <= 23h 59m, valid across midnight);
+      :Retain compatible recurrence rule (see 03.7);
+      :Keep valid reminder or apply default 30-min reminder\nunless most recent explicit toggle was Off during this form (see 03.8);
+    endif
+  else (No)
+  endif
+
+  |User|
+  if (Optionally configure recurrence\nor reminder?) then (Yes)
+    if (Current mode is scheduled\n[All-Day or Timed]?) then (Yes)
+      :Configure recurrence rule (see 03.7)\nand/or reminder timing (most recent explicit toggle\noverrides prior Off/On state, see 03.8);
+    else (No — Unscheduled)
+      |TaskFlow|
+      :Keep recurrence and reminder controls disabled\nwith hint that a schedule is required;
+    endif
+  else (No)
+  endif
+
+  |User|
+  if (User action?) then (Cancel / Close)
+    |TaskFlow|
+    if (Form has unsaved changes?) then (No)
+      :Close Task Modal and return\nto originating view or drawer;
+      stop
+    else (Yes)
+      :Show "Discard unsaved changes?" confirmation;
+
+      |User|
+      if (Confirm discard?) then (Yes — Discard)
+        |TaskFlow|
+        :Discard form inputs, close Task Modal,\nand return to originating view or drawer;
+        stop
+      else (No — Keep editing)
+        |TaskFlow|
+        :Dismiss confirmation and keep Task Modal open;
+      endif
+    endif
+
+  else (Submit / Save task)
+    |TaskFlow|
+    :Validate form inputs before submission\n(Title non-empty & <= 200 chars; Description <= 2000 chars;\nAll-Day: valid date required;\nTimed: both start & due required, due > start, duration <= 23h 59m;\nOverlaps and past dates permitted;\nRecurrence & reminder valid for selected mode);
+
+    if (Form validation passed?) then (No)
+      :Display inline validation errors\nbeneath invalid fields (keep inputs intact);
+    else (Yes)
+      :Show saving state and disable duplicate submission;
+      :Send create task request;
+      :Clear saving state;
+
+      if (Session expired?) then (Yes)
+        :Handle expired session (see 03.2c);
+        stop
+      elseif (Connection failure or\nunknown save outcome?) then (Yes)
+        :Keep Task Modal open with user inputs preserved;
+        :Show error explaining the task may or may not\nhave been saved (do not auto-replay creation);
+
+        |User|
+        if (Refresh workspace to check\nbefore retrying?) then (Yes)
+          |TaskFlow|
+          :Reload synchronized workspace data\nso user can check if task already exists;
+
+          |User|
+          if (Confirmed task was\nalready created?) then (Yes)
+            |TaskFlow|
+            :Discard modal form state, close Task Modal,\nand return to originating view or drawer;
+            stop
+          else (No / Unable to confirm)
+            |TaskFlow|
+            :Keep Task Modal open with inputs preserved\nand warn that manual retry may create a duplicate;
+          endif
+        else (No)
+          |TaskFlow|
+          :Keep Task Modal open with inputs preserved\nand warn that manual retry may create a duplicate;
+        endif
+      elseif (Rejected by server?\n[e.g., invalid field or deleted category]) then (Yes)
+        :Keep Task Modal open with user inputs preserved;
+        :Show server error feedback so user can adjust inputs;
+      else (Accepted — task created)
+        :Receive newly created task from server;
+      endif
+    endif
+  endif
+
+  |TaskFlow|
+repeat while (Task created successfully?) is (No — remain in modal) not (Yes)
+
+:Update synchronized workspace data\n(place task in Timeline or Inbox and its Tasks category group);
+
+if (Reminder enabled with trigger time\nalready in the past?) then (Yes)
+  :Do not deliver reminder retroactively;
+  :Note that reminder time has passed (see 03.8);
+else (No)
+  :Schedule active reminder if enabled (see 03.8);
+endif
+
+if (Pending task is already past due?\n[All-Day: local day ended; Timed: due time passed; Unscheduled: never]) then (Yes)
+  :Evaluate derived Overdue state\nand update Overdue count and drawer\n(also recalculated continuously as time passes);
+else (No)
+  :Keep task in normal pending state;
+endif
+
+:Close Task Modal and return\nto originating view or drawer;
+
+if (Created task is visible in current\nviewport, date range, and active filters?) then (Yes)
+  :Display new task immediately\nand show brief creation confirmation;
+else (No — sent to Inbox, different date,\nor excluded by active Tasks filters)
+  :Show creation confirmation explaining where it was saved\n(e.g., saved to Inbox, scheduled on another date,\nor hidden by active filters with option to clear filters);
+endif
+
+stop
+@enduml

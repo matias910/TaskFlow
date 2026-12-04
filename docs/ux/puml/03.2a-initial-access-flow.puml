@@ -1,0 +1,104 @@
+@startuml
+title TaskFlow — 03.2a Initial Access, Login & Registration
+
+skinparam shadowing false
+skinparam roundcorner 8
+
+|User|
+start
+:Open TaskFlow or navigate to a route;
+
+|TaskFlow|
+if (Active authenticated session?) then (Yes)
+  :Resolve route\n(/ or /auth -> /timeline;\n/timeline or /tasks -> requested route);
+  :Load workspace and synced user data;
+  stop
+else (No)
+  if (Requested a protected route?\n[/timeline or /tasks]) then (Yes)
+    :Remember intended protected route;
+  else (No)
+    :Clear intended route\n(default to /timeline);
+  endif
+  :Display Auth screen\n(Login tab active by default);
+endif
+
+repeat
+  |User|
+  :Choose authentication action;
+
+  if (Selected action?) then (Log in)
+    repeat
+      |User|
+      :Enter email and password;
+      :Submit Login form;
+
+      |TaskFlow|
+      if (Required fields filled\nand email format valid?) then (No)
+        :Show inline field validation errors;
+      else (Yes)
+        :Show submitting state\nand disable duplicate submission;
+        :Send login request;
+        :Clear submitting state;
+
+        if (Connection or unexpected\nserver failure?) then (Yes)
+          :Show connection error with retry\n(preserve entered inputs);
+        elseif (Login rate limit exceeded?) then (Yes)
+          :Show temporary rate-limit error;
+        elseif (Credentials rejected by server?) then (Yes)
+          :Show generic invalid credentials error\n(preserve email, let user re-enter password);
+        else (Accepted — credentials valid)
+          :Establish authenticated session;
+          :Redirect to remembered protected route\n(or /timeline by default);
+          :Clear remembered protected route;
+          :Load workspace and synced user data;
+          stop
+        endif
+      endif
+
+      |User|
+    repeat while (Edit inputs or retry login?) is (Yes) not (Switch action or leave)
+
+  elseif (Selected action?) then (Register)
+    repeat
+      |User|
+      :Enter email, password,\nand confirm password;
+      :Submit Registration form;
+
+      |TaskFlow|
+      if (Valid email, password 15-128 chars\n[spaces/symbols allowed, no forced classes],\nand passwords match?) then (No)
+        :Show inline validation errors\nbeneath invalid fields;
+      else (Yes)
+        :Show submitting state\nand disable duplicate submission;
+        :Send registration request;
+        :Clear submitting state;
+
+        if (Connection or unexpected\nserver failure?) then (Yes)
+          :Show connection error with retry\n(preserve entered inputs);
+        elseif (Registration rate limit exceeded?) then (Yes)
+          :Show temporary rate-limit error;
+        elseif (Registration rejected by server?\n[e.g., email unavailable]) then (Yes)
+          :Show generic registration rejection\n(do not reveal whether email is registered;\nsuggest logging in or recovering password);
+        else (Accepted — account created)
+          :Create account\n(no email verification in V1 —\ndocumented trade-off);
+          :Establish authenticated session;
+          :Redirect to remembered protected route\n(or /timeline by default);
+          :Clear remembered protected route;
+          :Load workspace and synced user data;
+          stop
+        endif
+      endif
+
+      |User|
+    repeat while (Fix inputs or retry registration?) is (Yes) not (Switch action or leave)
+
+  else (Forgot password)
+    |TaskFlow|
+    :Open Password Recovery flow\n(see 03.2b);
+    stop
+  endif
+
+  |User|
+repeat while (Switch to another auth action?) is (Yes) not (Leave app)
+stop
+
+@enduml
